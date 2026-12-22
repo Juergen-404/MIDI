@@ -28,6 +28,52 @@ Der Audioausgang ist für einen Verstärkereingang gedacht, nicht für Kopfhöre
 | Touch-Tastatur | Raspberry Pi Pico, Adafruit 1982, 33 Ω, 10 Ω, DIN-5-Buchse (180°) |
 | Testgerät | Raspberry Pi Pico, H11L1, 1N4148, 220 Ω, 470 Ω, 3 × 1 kΩ, 10 kΩ, 100 nF, 22 nF, 10 nF, 10 µF Elko, DIN-5-Buchse (180°), 3,5-mm-Klinkenbuchse (stereo) |
 
+## MIDI über USB
+
+Beide Geräte übertragen MIDI auch über die USB-Buchse des Pico. Der RP2040 hat USB auf dem Chip, deshalb sind keine weiteren Bauteile nötig. TinyUSB meldet den Pico als normales USB-MIDI-Gerät an. Windows, macOS und Linux brauchen dafür keinen eigenen Treiber.
+
+| Gerät | Name am PC | Über USB |
+|---|---|---|
+| Touch-Tastatur | Touch-Tastatur | sendet jede Note, gleichzeitig mit DIN |
+| Testgerät | MIDI-Testgeraet | empfängt Noten, gleichberechtigt mit DIN |
+
+Dasselbe Kabel liefert auch die Stromversorgung und einen seriellen Anschluss. Dort zeigt der serielle Monitor der Arduino IDE jede Nachricht im Klartext.
+
+### Welche Verbindungen möglich sind
+
+USB braucht immer einen Host, der die Verbindung steuert, normalerweise den PC. Beide Picos arbeiten als Geräte und lassen sich deshalb nicht direkt per USB verbinden.
+
+| Verbindung | Möglich? |
+|---|---|
+| Tastatur → PC über USB | ja |
+| PC → Testgerät über USB | ja |
+| Tastatur → PC → Testgerät über USB | ja, wenn ein Programm am PC die Noten weiterleitet |
+| Tastatur → Testgerät über DIN | ja, ohne PC |
+| Tastatur → Testgerät direkt über USB | nein, der Host fehlt |
+
+### Ausprobieren
+
+Für einen ersten Test des Testgeräts genügt ein Pico ohne weitere Bauteile:
+
+1. `midi_testgeraet.uf2` aufspielen und den Pico am PC angeschlossen lassen.
+2. Im Musikprogramm „MIDI-Testgeraet“ als MIDI-Ausgang wählen.
+3. Noten senden. Die LED blitzt bei jeder Nachricht.
+
+Für die Tastatur wählt man im Musikprogramm „Touch-Tastatur“ als MIDI-Eingang und spielt damit ein Software-Instrument.
+
+### Im Sketch
+
+```cpp
+Adafruit_USBD_MIDI usbMidi;                                   // USB-MIDI-Schnittstelle
+MIDI_CREATE_INSTANCE(Adafruit_USBD_MIDI, usbMidi, midiUsb);   // MIDI Library darauf aufsetzen
+
+midiUsb.begin(MIDI_CHANNEL_OMNI);                             // in setup()
+midiUsb.sendNoteOn(note, VELOCITY, MIDI_CHANNEL);             // Tastatur: Note senden
+midiUsb.read();                                               // Testgerät: Nachricht empfangen
+```
+
+In der Arduino IDE muss dafür **Tools → USB Stack → Adafruit TinyUSB** eingestellt sein, sonst bricht das Kompilieren mit einem Hinweis ab.
+
 ## Wie der Orgelklang entsteht
 
 Der Klang wird vollständig im RP2040 berechnet ([`synth.h`](midi-testgeraet/midi_testgeraet/synth.h)). Das Verfahren heißt additive Synthese: Mehrere Sinustöne werden zu einem Klang addiert, ähnlich wie bei den Zugriegeln einer elektromechanischen Orgel.
