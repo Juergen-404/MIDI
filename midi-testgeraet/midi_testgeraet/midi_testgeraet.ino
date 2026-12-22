@@ -25,8 +25,10 @@
 #include "synth.h"
 
 const uint8_t PIN_AUDIO = 15;
-const uint32_t SAMPLE_RATE = 44100;
-const uint32_t PWM_RATE = 96000;  // PWM-Traeger, weit oberhalb des Hoerbereichs
+// PWM_RATE muss ein ganzzahliges Vielfaches von SAMPLE_RATE sein, sonst entstehen
+// Mischprodukte im Hoerbereich. Beide Werte teilen den Systemtakt (200 MHz) exakt.
+const uint32_t SAMPLE_RATE = 50000;
+const uint32_t PWM_RATE = 2 * SAMPLE_RATE;
 
 Adafruit_USBD_MIDI usbMidi;
 MIDI_CREATE_INSTANCE(HardwareSerial, Serial1, midiDin);

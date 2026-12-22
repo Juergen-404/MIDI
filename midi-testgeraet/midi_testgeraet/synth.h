@@ -36,9 +36,9 @@ public:
     int32_t mix = 0;
     for (Voice &v : _v) {
       if (v.gate) {
-        v.env += (ENV_MAX - v.env) >> 6;  // Attack, ca. 1,5 ms Zeitkonstante
+        v.env += (ENV_MAX - v.env) >> 6;  // Attack, ca. 1,3 ms Zeitkonstante
       } else if (v.env) {
-        v.env -= (v.env >> 12) + 1;       // Release, ca. 90 ms Zeitkonstante
+        v.env -= (v.env >> 12) + 1;       // Release, ca. 80 ms Zeitkonstante
       } else {
         continue;
       }
@@ -70,7 +70,7 @@ private:
 
   Voice _v[VOICES];
   int16_t _waves[WAVES][TABLE_SIZE];
-  uint32_t _rate = 44100, _age = 0;
+  uint32_t _rate = 50000, _age = 0;
   float _bend = 1.0f;
   int32_t _volume = 127;
   uint8_t _wave = 3;
