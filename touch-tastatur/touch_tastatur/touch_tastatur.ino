@@ -1,28 +1,43 @@
 /*
-  Touch-Tastatur: 12 Touch-Tasten -> MIDI-Out ueber DIN und USB
-  Board:  Raspberry Pi Pico (RP2040)
+  Touch-Tastatur: 12 Touch-Tasten -> MIDI ueber WLAN (RTP-MIDI / AppleMIDI)
+  Board:  Raspberry Pi Pico W (RP2040)
   Sensor: Adafruit 1982 (MPR121) an I2C
+  Strom:  USB-Buchse an einer Powerbank
+
+  Vor dem Kompilieren: wlan_zugang.beispiel.h als wlan_zugang.h kopieren und
+  dort WLAN-Name und Passwort eintragen.
 
   Arduino IDE:
-    Boardpaket  "Raspberry Pi Pico/RP2040/RP2350" von Earle F. Philhower
-    Tools > USB Stack > "Adafruit TinyUSB"
-    Bibliotheken "MIDI Library" (FortySevenEffects) und "Adafruit MPR121"
+    Boardpaket   "Raspberry Pi Pico/RP2040/RP2350" von Earle F. Philhower
+    Board        "Raspberry Pi Pico W"
+    USB Stack    "Pico SDK" (Voreinstellung)
+    Bibliotheken "AppleMIDI" (lathoub), "MIDI Library" (FortySevenEffects),
+                 "Adafruit MPR121"
 
   Pins:
     GP4  SDA, GP5 SCL  -> MPR121
-    GP0  UART0 TX      -> DIN-Buchse (MIDI-Out)
-    LED  leuchtet, solange eine Taste beruehrt ist; blinkt, wenn der Sensor fehlt
+
+  LED:
+    blinkt schnell   Sensor nicht gefunden
+    blinkt langsam   wartet auf WLAN oder PC
+    leuchtet         mit dem PC verbunden; geht aus, solange eine Taste beruehrt ist
 */
-#ifndef USE_TINYUSB
-#error "Bitte Tools > USB Stack > Adafruit TinyUSB auswaehlen"
+#if !__has_include("wlan_zugang.h")
+#error "Bitte wlan_zugang.beispiel.h als wlan_zugang.h kopieren und WLAN-Daten eintragen"
 #endif
 
-#include <Adafruit_MPR121.h>
-#include <Adafruit_TinyUSB.h>
-#include <MIDI.h>
+#include "wlan_zugang.h"
+
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <LEAmDNS.h>
 #include <Wire.h>
+#include <Adafruit_MPR121.h>
+#include <AppleMIDI.h>
 
 // ---------- Einstellungen ----------
+#define DEVICE_NAME "Touch-Tastatur"         // Name der Sitzung am PC
+const char HOSTNAME[] = "touch-tastatur";    // erreichbar als touch-tastatur.local
 const uint8_t MIDI_CHANNEL = 1;
 const uint8_t VELOCITY = 100;  // Der Sensor misst keine Anschlagstaerke
 // Note je Taste 0..11: C4 bis H4 (60 = mittleres C)
@@ -34,26 +49,37 @@ const uint8_t RELEASE_THRESHOLD = 6;
 const uint8_t PIN_SDA = 4, PIN_SCL = 5;
 const uint8_t SENSOR_ADDRESS = 0x5A;
 const uint16_t READ_ERROR = 0x0FFF;  // Bei I2C-Fehler liefert die Bibliothek lauter Einsen
+const uint32_t WIFI_RETRY_MS = 15000;
+const uint32_t REPEAT_OFF_MS = 100;
 
-Adafruit_USBD_MIDI usbMidi;
-MIDI_CREATE_INSTANCE(HardwareSerial, Serial1, midiDin);
-MIDI_CREATE_INSTANCE(Adafruit_USBD_MIDI, usbMidi, midiUsb);
+// Erzeugt "MIDI" (Noten senden) und "AppleMIDI" (Sitzung), UDP-Ports 5004 und 5005
+APPLEMIDI_CREATE_INSTANCE(WiFiUDP, MIDI, DEVICE_NAME, DEFAULT_CONTROL_PORT);
 
 Adafruit_MPR121 sensor;
 bool sensorOk = false;
-uint32_t lastAttempt = 0;
+uint32_t lastSensorAttempt = 0;
 uint16_t lastTouched = 0;
 
+bool servicesStarted = false;
+bool wifiWasConnected = false;
+uint32_t lastWifiAttempt = 0;
+int connectedPcs = 0;
+
+uint16_t repeatOff = 0;  // Tasten, deren Note Off noch einmal gesendet wird
+uint32_t lastRelease = 0;
+
+// ---------- Tasten ----------
+
 void sendKey(uint8_t key, bool pressed) {
-  uint8_t note = NOTES[key];
   if (pressed) {
-    midiDin.sendNoteOn(note, VELOCITY, MIDI_CHANNEL);
-    midiUsb.sendNoteOn(note, VELOCITY, MIDI_CHANNEL);
+    MIDI.sendNoteOn(NOTES[key], VELOCITY, MIDI_CHANNEL);
+    repeatOff &= ~(1 << key);
   } else {
-    midiDin.sendNoteOff(note, 0, MIDI_CHANNEL);
-    midiUsb.sendNoteOff(note, 0, MIDI_CHANNEL);
+    MIDI.sendNoteOff(NOTES[key], 0, MIDI_CHANNEL);
+    repeatOff |= 1 << key;
+    lastRelease = millis();
   }
-  if (Serial) Serial.printf("Taste %2d  Note %3d  %s\n", key, note, pressed ? "an" : "aus");
+  if (Serial) Serial.printf("Taste %2d  Note %3d  %s\n", key, NOTES[key], pressed ? "an" : "aus");
 }
 
 // Sendet nur die Tasten, die sich seit dem letzten Aufruf geaendert haben
@@ -64,55 +90,94 @@ void updateKeys(uint16_t touched) {
   lastTouched = touched;
 }
 
-void connectSensor() {
-  if (lastAttempt && millis() - lastAttempt < 500) return;
-  lastAttempt = millis();
-  sensorOk = sensor.begin(SENSOR_ADDRESS, &Wire, TOUCH_THRESHOLD, RELEASE_THRESHOLD, true);
+// WLAN-Pakete koennen verloren gehen. Ein verlorenes Note Off waere ein
+// haengender Ton, deshalb wird jedes Note Off kurz darauf wiederholt.
+void repeatNoteOffs() {
+  if (!repeatOff || millis() - lastRelease < REPEAT_OFF_MS) return;
+  for (uint8_t key = 0; key < 12; key++)
+    if (repeatOff & (1 << key)) MIDI.sendNoteOff(NOTES[key], 0, MIDI_CHANNEL);
+  repeatOff = 0;
+}
+
+void pollSensor() {
   if (!sensorOk) {
-    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-    if (Serial) Serial.println("MPR121 nicht gefunden - Verdrahtung pruefen");
+    if (lastSensorAttempt && millis() - lastSensorAttempt < 500) return;
+    lastSensorAttempt = millis();
+    sensorOk = sensor.begin(SENSOR_ADDRESS, &Wire, TOUCH_THRESHOLD, RELEASE_THRESHOLD, true);
+    if (!sensorOk && Serial) Serial.println("MPR121 nicht gefunden - Verdrahtung pruefen");
+    return;
   }
+  uint16_t touched = sensor.touched();
+  if (touched == READ_ERROR) {
+    touched = 0;  // Keine haengenden Toene, wenn der Sensor ausfaellt
+    sensorOk = false;
+  }
+  updateKeys(touched);
+}
+
+// ---------- WLAN ----------
+
+void startServices() {
+  MDNS.begin(HOSTNAME);
+  MDNS.addService("apple-midi", "udp", DEFAULT_CONTROL_PORT);  // macht die Tastatur am PC sichtbar
+
+  AppleMIDI.setHandleConnected([](const APPLEMIDI_NAMESPACE::ssrc_t &, const char *name) {
+    connectedPcs++;
+    if (Serial) Serial.printf("Verbunden mit %s\n", name ? name : "PC");
+  });
+  AppleMIDI.setHandleDisconnected([](const APPLEMIDI_NAMESPACE::ssrc_t &) {
+    if (connectedPcs > 0) connectedPcs--;
+    if (Serial) Serial.println("Verbindung zum PC beendet");
+  });
+  MIDI.begin(MIDI_CHANNEL_OMNI);
+  servicesStarted = true;
+}
+
+void pollWifi() {
+  bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected && !wifiWasConnected) {
+    if (Serial) Serial.printf("WLAN verbunden, IP-Adresse %s\n", WiFi.localIP().toString().c_str());
+    if (!servicesStarted) startServices();
+  }
+  if (!connected && (!lastWifiAttempt || millis() - lastWifiAttempt > WIFI_RETRY_MS)) {
+    lastWifiAttempt = millis();
+    if (Serial) Serial.printf("Verbinde mit WLAN \"%s\"\n", WLAN_NAME);
+    WiFi.beginNoBlock(WLAN_NAME, WLAN_PASSWORT);
+    WiFi.noLowPowerMode();  // Energiesparen wuerde die Noten verzoegern
+  }
+  wifiWasConnected = connected;
+}
+
+// ---------- LED ----------
+
+void updateLed() {
+  bool on;
+  if (!sensorOk) on = millis() / 100 % 2;
+  else if (!wifiWasConnected || connectedPcs == 0) on = millis() / 500 % 2;
+  else on = lastTouched == 0;
+
+  static bool last = false;  // Die LED haengt am WLAN-Chip, daher nur bei Aenderung schreiben
+  if (on != last) digitalWrite(LED_BUILTIN, on);
+  last = on;
 }
 
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
-
-  if (!TinyUSBDevice.isInitialized()) TinyUSBDevice.begin(0);
   Serial.begin(115200);
-  TinyUSBDevice.setProductDescriptor("Touch-Tastatur");
-  usbMidi.setStringDescriptor("Touch-Tastatur");
-
-  midiUsb.begin(MIDI_CHANNEL_OMNI);
-  midiUsb.turnThruOff();
-  midiDin.begin(MIDI_CHANNEL_OMNI);  // stellt Serial1 auf 31250 Baud
-  midiDin.turnThruOff();
-
-  // Neu anmelden, falls der PC das Geraet schon ohne MIDI erkannt hat
-  if (TinyUSBDevice.mounted()) {
-    TinyUSBDevice.detach();
-    delay(10);
-    TinyUSBDevice.attach();
-  }
-
   Wire.setSDA(PIN_SDA);
   Wire.setSCL(PIN_SCL);
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(HOSTNAME);
 }
 
 void loop() {
-  midiUsb.read();  // Eingehendes USB-MIDI verwerfen, damit der Puffer nicht volllaeuft
-
-  if (!sensorOk) {
-    connectSensor();
-    return;
+  pollWifi();
+  pollSensor();
+  if (servicesStarted) {
+    repeatNoteOffs();
+    MIDI.read();  // Haelt die Sitzung am Leben und verschickt die gesammelten Noten
+    MDNS.update();
   }
-
-  uint16_t touched = sensor.touched();
-  if (touched == READ_ERROR) {
-    updateKeys(0);  // Keine haengenden Toene, wenn der Sensor ausfaellt
-    sensorOk = false;
-    return;
-  }
-  updateKeys(touched);
-  digitalWrite(LED_BUILTIN, touched != 0);
+  updateLed();
   delay(1);
 }
