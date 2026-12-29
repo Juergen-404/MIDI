@@ -1,0 +1,6 @@
+# WLAN-Zugangsdaten und Firmware, die sie enthaelt
+wlan_zugang.h
+touch-tastatur/**/*.uf2
+touch-tastatur/**/*.bin
+touch-tastatur/**/*.elf
+build/
