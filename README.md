@@ -2,7 +2,7 @@
 
 Zwölf Touch-Tasten (Adafruit 1982, MPR121) an einem Raspberry Pi Pico W. Der Pico baut ein eigenes WLAN auf, in das sich ein Laptop mit Musikprogramm einwählt. Den Strom liefert eine Powerbank an der USB-Buchse.
 
-**Stand:** Tasten, Tastenreihenfolge, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Bei einer früheren Messung reagierte Taste 11 (Sensoreingang 11) nicht.
+**Stand:** Alle zwölf Tasten, ihre Reihenfolge, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11.
 
 ## Aufbau
 
