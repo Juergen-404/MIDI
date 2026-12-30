@@ -4,8 +4,11 @@
   Sensor: Adafruit 1982 (MPR121) an I2C
   Strom:  USB-Buchse an einer Powerbank
 
+  Der Pico W baut ein eigenes WLAN auf (Access Point), in das sich der Laptop
+  einwaehlt. Alternativ verbindet er sich mit einem vorhandenen WLAN.
+
   Vor dem Kompilieren: wlan_zugang.beispiel.h als wlan_zugang.h kopieren und
-  dort WLAN-Name und Passwort eintragen.
+  dort Betriebsart, Namen und Passwoerter eintragen.
 
   Arduino IDE:
     Boardpaket   "Raspberry Pi Pico/RP2040/RP2350" von Earle F. Philhower
@@ -28,6 +31,11 @@
 
 #include "wlan_zugang.h"
 
+#if !defined(WLAN_ACCESS_POINT) || !defined(AP_NAME) || !defined(AP_PASSWORT)
+#error "wlan_zugang.h ist veraltet: bitte WLAN_ACCESS_POINT, AP_NAME und AP_PASSWORT aus wlan_zugang.beispiel.h ergaenzen"
+#endif
+static_assert(sizeof(AP_PASSWORT) > 8, "AP_PASSWORT braucht mindestens 8 Zeichen");
+
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <LEAmDNS.h>
@@ -40,8 +48,22 @@
 const char HOSTNAME[] = "touch-tastatur";    // erreichbar als touch-tastatur.local
 const uint8_t MIDI_CHANNEL = 1;
 const uint8_t VELOCITY = 100;  // Der Sensor misst keine Anschlagstaerke
-// Note je Taste 0..11: C4 bis H4 (60 = mittleres C)
-const uint8_t NOTES[12] = {60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71};
+// Mappingtabelle: Sensoreingang 0..11 -> MIDI-Note (60 = C4, 71 = H4).
+// Die Reihenfolge gleicht die vertauschten Loetverbindungen aus.
+const uint8_t NOTES[12] = {
+  60,  // Eingang  0 -> C
+  69,  // Eingang  1 -> A
+  62,  // Eingang  2 -> D
+  61,  // Eingang  3 -> Cis
+  66,  // Eingang  4 -> Fis
+  65,  // Eingang  5 -> F
+  67,  // Eingang  6 -> G
+  68,  // Eingang  7 -> Gis
+  63,  // Eingang  8 -> Dis
+  64,  // Eingang  9 -> E
+  71,  // Eingang 10 -> H
+  70,  // Eingang 11 -> B (Ais)
+};
 // Kleiner = empfindlicher. TOUCH muss groesser als RELEASE sein.
 const uint8_t TOUCH_THRESHOLD = 12;
 const uint8_t RELEASE_THRESHOLD = 6;
@@ -79,7 +101,7 @@ void sendKey(uint8_t key, bool pressed) {
     repeatOff |= 1 << key;
     lastRelease = millis();
   }
-  if (Serial) Serial.printf("Taste %2d  Note %3d  %s\n", key, NOTES[key], pressed ? "an" : "aus");
+  if (Serial) Serial.printf("Eingang %2d  Note %3d  %s\n", key, NOTES[key], pressed ? "an" : "aus");
 }
 
 // Sendet nur die Tasten, die sich seit dem letzten Aufruf geaendert haben
@@ -136,13 +158,22 @@ void startServices() {
 void pollWifi() {
   bool connected = WiFi.status() == WL_CONNECTED;
   if (connected && !wifiWasConnected) {
+#if WLAN_ACCESS_POINT
+    if (Serial) Serial.printf("WLAN \"%s\" bereit, IP-Adresse %s\n", AP_NAME, WiFi.softAPIP().toString().c_str());
+#else
     if (Serial) Serial.printf("WLAN verbunden, IP-Adresse %s\n", WiFi.localIP().toString().c_str());
+#endif
     if (!servicesStarted) startServices();
   }
   if (!connected && (!lastWifiAttempt || millis() - lastWifiAttempt > WIFI_RETRY_MS)) {
     lastWifiAttempt = millis();
+#if WLAN_ACCESS_POINT
+    if (Serial) Serial.printf("Starte eigenes WLAN \"%s\"\n", AP_NAME);
+    WiFi.softAP(AP_NAME, AP_PASSWORT);  // Pico: 192.168.42.1, Laptops erhalten Adressen per DHCP
+#else
     if (Serial) Serial.printf("Verbinde mit WLAN \"%s\"\n", WLAN_NAME);
     WiFi.beginNoBlock(WLAN_NAME, WLAN_PASSWORT);
+#endif
     WiFi.noLowPowerMode();  // Energiesparen wuerde die Noten verzoegern
   }
   wifiWasConnected = connected;
@@ -166,8 +197,10 @@ void setup() {
   Serial.begin(115200);
   Wire.setSDA(PIN_SDA);
   Wire.setSCL(PIN_SCL);
+#if !WLAN_ACCESS_POINT
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
+#endif
 }
 
 void loop() {
