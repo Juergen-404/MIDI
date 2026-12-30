@@ -48,21 +48,21 @@ static_assert(sizeof(AP_PASSWORT) > 8, "AP_PASSWORT braucht mindestens 8 Zeichen
 const char HOSTNAME[] = "touch-tastatur";    // erreichbar als touch-tastatur.local
 const uint8_t MIDI_CHANNEL = 1;
 const uint8_t VELOCITY = 100;  // Der Sensor misst keine Anschlagstaerke
-// Mappingtabelle: Sensoreingang 0..11 -> MIDI-Note (60 = C4, 71 = H4).
-// Die Reihenfolge gleicht die vertauschten Loetverbindungen aus.
+// Mappingtabelle: Sensoreingang 0..11 -> MIDI-Note, aufsteigend von F4 bis E5 (60 = C4).
+// Eine Oktave tiefer: von jeder Zahl 12 abziehen.
 const uint8_t NOTES[12] = {
-  60,  // Eingang  0 -> C
-  69,  // Eingang  1 -> A
-  62,  // Eingang  2 -> D
-  61,  // Eingang  3 -> Cis
-  66,  // Eingang  4 -> Fis
-  65,  // Eingang  5 -> F
-  67,  // Eingang  6 -> G
-  68,  // Eingang  7 -> Gis
-  63,  // Eingang  8 -> Dis
-  64,  // Eingang  9 -> E
-  71,  // Eingang 10 -> H
-  70,  // Eingang 11 -> B (Ais)
+  65,  // Eingang  0 -> F
+  66,  // Eingang  1 -> Fis
+  67,  // Eingang  2 -> G
+  68,  // Eingang  3 -> Gis
+  69,  // Eingang  4 -> A
+  70,  // Eingang  5 -> B
+  71,  // Eingang  6 -> H
+  72,  // Eingang  7 -> C
+  73,  // Eingang  8 -> Cis
+  74,  // Eingang  9 -> D
+  75,  // Eingang 10 -> Dis
+  76,  // Eingang 11 -> E
 };
 // Kleiner = empfindlicher. TOUCH muss groesser als RELEASE sein.
 const uint8_t TOUCH_THRESHOLD = 12;

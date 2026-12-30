@@ -2,7 +2,7 @@
 
 Zwölf Touch-Tasten (Adafruit 1982, MPR121) an einem Raspberry Pi Pico W. Der Pico baut ein eigenes WLAN auf, in das sich ein Laptop mit Musikprogramm einwählt. Den Strom liefert eine Powerbank an der USB-Buchse.
 
-**Stand:** Tasten und MIDI-Übertragung über ein vorhandenes WLAN funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Der Access Point und die neue Tastenzuordnung sind kompiliert und am PC simuliert, aber noch nicht auf dem Pico erprobt.
+**Stand:** Tasten, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Die Tastenzuordnung F4 bis E5 ist neu und noch nicht auf dem Pico erprobt.
 
 ## Aufbau
 
@@ -66,19 +66,19 @@ Danach im Musikprogramm die Netzwerk-Sitzung als MIDI-Eingang wählen. Erscheint
 | blinkt langsam | wartet auf WLAN oder auf die Verbindung vom PC |
 | leuchtet | verbunden, geht beim Berühren einer Taste aus |
 
-- Die Tasten spielen C4 bis H4 auf MIDI-Kanal 1. Kanal, Anschlagstärke und Empfindlichkeit stehen oben im Sketch.
+- Die Tasten spielen F4 bis E5 auf MIDI-Kanal 1. Kanal, Anschlagstärke und Empfindlichkeit stehen oben im Sketch.
 - Beim Einschalten keine Taste berühren, weil sich der Sensor dann kalibriert.
 - Bricht das WLAN ab, verbindet sich die Tastatur von selbst neu.
 - WLAN-Pakete können verloren gehen. Damit kein Ton hängen bleibt, sendet die Tastatur jedes Note Off nach 0,1 Sekunden noch einmal.
 
 ## Tastenzuordnung
 
-Die Lötverbindungen zwischen Sensor und Tasten sind vertauscht. Die Tabelle `NOTES` im Sketch gleicht das aus:
+Die Tabelle `NOTES` im Sketch ordnet jedem Sensoreingang eine MIDI-Note zu. Die Töne steigen in Halbtonschritten von F4 bis E5:
 
 | Sensoreingang | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| MIDI-Note | 60 | 69 | 62 | 61 | 66 | 65 | 67 | 68 | 63 | 64 | 71 | 70 |
-| Ton | C | A | D | Cis | Fis | F | G | Gis | Dis | E | H | B |
+| MIDI-Note | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 |
+| Ton | F | Fis | G | Gis | A | B | H | C | Cis | D | Dis | E |
 
 ## Früheres Testgerät
 
