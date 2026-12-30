@@ -2,7 +2,7 @@
 
 Zwölf Touch-Tasten (Adafruit 1982, MPR121) an einem Raspberry Pi Pico W. Der Pico baut ein eigenes WLAN auf, in das sich ein Laptop mit Musikprogramm einwählt. Den Strom liefert eine Powerbank an der USB-Buchse.
 
-**Stand:** Tasten, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Die Tastenzuordnung F4 bis E5 ist neu und noch nicht auf dem Pico erprobt.
+**Stand:** Tasten, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Die Tastenreihenfolge ist nach einer Messung korrigiert, aber noch nicht erneut auf dem Pico geprüft. Bei dieser Messung reagierte Taste 11 (Sensoreingang 11) nicht.
 
 ## Aufbau
 
@@ -73,12 +73,15 @@ Danach im Musikprogramm die Netzwerk-Sitzung als MIDI-Eingang wählen. Erscheint
 
 ## Tastenzuordnung
 
-Die Tabelle `NOTES` im Sketch ordnet jedem Sensoreingang eine MIDI-Note zu. Die Töne steigen in Halbtonschritten von F4 bis E5:
+Die Lötverbindungen zwischen Tasten und Sensor sind vertauscht. Die Tabelle `NOTES` im Sketch gleicht das aus, sodass die Tasten von links nach rechts in Halbtonschritten von F4 bis E5 spielen:
 
-| Sensoreingang | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+| Taste von links | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sensoreingang | 0 | 9 | 2 | 1 | 6 | 5 | 7 | 8 | 3 | 4 | 11 | 10 |
 | MIDI-Note | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 |
 | Ton | F | Fis | G | Gis | A | B | H | C | Cis | D | Dis | E |
+
+Die Tabelle im Sketch ist nach Sensoreingang sortiert, nicht nach Tastenposition.
 
 ## Früheres Testgerät
 
