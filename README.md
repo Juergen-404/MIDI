@@ -2,7 +2,7 @@
 
 Zwölf Touch-Tasten (Adafruit 1982, MPR121) an einem Raspberry Pi Pico W. Der Pico baut ein eigenes WLAN auf, in das sich ein Laptop mit Musikprogramm einwählt. Den Strom liefert eine Powerbank an der USB-Buchse.
 
-**Stand:** Alle zwölf Tasten, ihre Reihenfolge, Access Point und MIDI-Übertragung funktionieren auf echter Hardware mit rtpMIDI unter Windows 11. Neu und noch nicht auf dem Pico erprobt sind der Eingang für ein USB-Keyboard und das schnellere Wiederverbinden nach einem WLAN-Abbruch.
+**Stand:** Alle zwölf Tasten, ihre Reihenfolge, Access Point und MIDI-Übertragung funktionieren auf echter Hardware stabil mit rtpMIDI unter Windows 11. Kompiliert und am PC simuliert, aber noch nicht auf dem Pico erprobt sind Kill-Switch, Oktavwahl, Oktavanzeige und der Eingang für ein USB-Keyboard.
 
 ## Aufbau
 
@@ -13,6 +13,9 @@ Zwölf Touch-Tasten (Adafruit 1982, MPR121) an einem Raspberry Pi Pico W. Der Pi
 | Raspberry Pi Pico W | der Pico ohne W hat kein WLAN |
 | Adafruit 1982 (MPR121) | an 3,3 V anschließen, nicht an 5 V |
 | 12 Tastenflächen | leitfähig, mit kurzen Leitungen |
+| Kippschalter (Ein/Aus) | Kill-Switch für die Touch-Tasten |
+| 5 LEDs: 2 × rot, 2 × gelb, 1 × grün | Oktavanzeige; keine blauen oder weißen, sie brauchen zu viel Spannung |
+| 5 Widerstände 1 kΩ | je einer pro LED |
 | Powerbank mit USB-Kabel | siehe unten |
 
 **Powerbank:** Viele Powerbanks schalten bei kleinem Strom nach kurzer Zeit ab. Der Pico W braucht mit WLAN nur einige zehn Milliampere, das kann zu wenig sein. Geeignet sind Modelle mit Dauerbetrieb oder Kleinstrom-Modus („Low Current“, „Trickle Charge“).
@@ -66,10 +69,33 @@ Danach im Musikprogramm die Netzwerk-Sitzung als MIDI-Eingang wählen. Erscheint
 | blinkt langsam | wartet auf WLAN oder auf die Verbindung vom PC |
 | leuchtet | verbunden, geht beim Berühren einer Taste aus |
 
-- Die Tasten spielen F4 bis E5 auf MIDI-Kanal 1. Kanal, Anschlagstärke und Empfindlichkeit stehen oben im Sketch.
+- Die Tasten spielen in der Grundeinstellung F4 bis E5 auf MIDI-Kanal 1. Kanal, Anschlagstärke und Empfindlichkeit stehen oben im Sketch.
 - Beim Einschalten keine Taste berühren, weil sich der Sensor dann kalibriert.
 - Bricht das WLAN ab, verbindet sich die Tastatur von selbst neu.
 - WLAN-Pakete können verloren gehen. Damit kein Ton hängen bleibt, sendet die Tastatur jedes Note Off nach 0,1 Sekunden noch einmal.
+
+### Kill-Switch
+
+Der Kippschalter zwischen GP14 und GND schaltet die Touch-Tasten (Kanal 1) stumm, solange er geschlossen ist. Klingende Töne enden sofort. Ein USB-Keyboard auf Kanal 2 spielt weiter. Ist kein Schalter angeschlossen, sind die Tasten aktiv.
+
+### Oktave wählen
+
+Die Tasten sind von links nach rechts mit 0 bis 11 nummeriert.
+
+1. **Taste 0 und Taste 11** zusammen etwa eine halbe Sekunde halten, bis alle fünf LEDs blinken.
+2. Eine Taste antippen:
+
+| Taste | 9 | 10 | 0 oder 11 | 1 | 2 |
+|---|---|---|---|---|---|
+| Oktave | −2 | −1 | normal | +1 | +2 |
+| LED | 1, rot | 2, gelb | 3, grün | 4, gelb | 5, rot |
+| Tonumfang | F2 bis E3 | F3 bis E4 | F4 bis E5 | F5 bis E6 | F6 bis E7 |
+
+Die Wahl gilt immer bezogen auf die Grundeinstellung, nicht auf die letzte Oktave. Ohne Eingabe endet die Auswahl nach 5 Sekunden unverändert. Nach dem Einschalten ist die Grundeinstellung aktiv.
+
+Beim Halten von Taste 0 und 11 klingen diese beiden Töne kurz an. Lautlos geht es mit geschlossenem Kill-Switch.
+
+Die Helligkeit der Anzeige steht als `DISPLAY_BRIGHTNESS` im Sketch.
 
 ## USB-Keyboard anschließen
 
@@ -96,18 +122,19 @@ Meldet rtpMIDI, die Tastatur habe „nicht auf den Verbindungswunsch reagiert“
 
 1. **LED am Pico aus?** Dann fehlt der Strom, die Powerbank hat vermutlich abgeschaltet.
 2. **Ist der Laptop noch im WLAN „Touch-Tastatur“?** Windows wechselt gern von selbst in ein WLAN mit Internet. „Automatisch verbinden“ für das Heim-WLAN abschalten.
-3. **Adresse:** Im Access-Point-Betrieb ist es 192.168.4.1, Port 5004.
+3. **Veraltete Einträge in rtpMIDI?** Im „Directory“ grau hinterlegte Einträge früherer Verbindungen löschen. Sie entstehen zum Beispiel beim Wechsel zwischen Heim-WLAN und Access Point und verursachten hier wiederholte Abbrüche.
+4. **Adresse:** Im Access-Point-Betrieb ist es 192.168.4.1, Port 5004.
 
 Verlässt der letzte Laptop das WLAN, beendet der Pico die MIDI-Sitzung sofort. Nach dem Einwählen genügt „Connect“ in rtpMIDI.
 
 ## Tastenzuordnung
 
-Die Lötverbindungen zwischen Tasten und Sensor sind vertauscht. Die Tabelle `NOTES` im Sketch gleicht das aus, sodass die Tasten von links nach rechts in Halbtonschritten von F4 bis E5 spielen:
+Die Lötverbindungen zwischen Tasten und Sensor sind vertauscht. Die Tabelle `KEYS` im Sketch gleicht das aus, sodass die Tasten von links nach rechts in Halbtonschritten von F4 bis E5 spielen:
 
-| Taste von links | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+| Taste von links | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Sensoreingang | 0 | 9 | 2 | 1 | 6 | 5 | 7 | 8 | 3 | 4 | 11 | 10 |
-| MIDI-Note | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 |
+| MIDI-Note (Oktave 0) | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 |
 | Ton | F | Fis | G | Gis | A | B | H | C | Cis | D | Dis | E |
 
 Die Tabelle im Sketch ist nach Sensoreingang sortiert, nicht nach Tastenposition.
