@@ -23,9 +23,15 @@
 
   Pins:
     GP4  SDA, GP5 SCL  -> MPR121
+    GP14 Kippschalter nach GND ("Kill-Switch"): geschlossen = Touch-Tasten stumm
+    GP16 bis GP20      -> Oktavanzeige, 5 LEDs mit je 1 kOhm nach GND
     GP0  serielle Meldungen (115200 Baud), nur im Betrieb mit USB-Keyboard
 
-  LED:
+  Oktave waehlen: Taste 0 und Taste 11 (ganz links und ganz rechts) zusammen halten,
+  bis die Oktavanzeige blinkt. Dann antippen:
+    Taste 1 = +1, Taste 2 = +2, Taste 10 = -1, Taste 9 = -2, Taste 0 oder 11 = normal
+
+  LED auf dem Pico:
     blinkt schnell   Sensor nicht gefunden
     blinkt langsam   wartet auf WLAN oder PC
     leuchtet         mit dem PC verbunden; geht aus, solange eine Taste beruehrt ist
@@ -61,28 +67,34 @@ const char HOSTNAME[] = "touch-tastatur";    // erreichbar als touch-tastatur.lo
 const uint8_t MIDI_CHANNEL = 1;
 const uint8_t KEYBOARD_CHANNEL = 2;  // USB-Keyboard, unabhaengig von dessen eigener Einstellung
 const uint8_t VELOCITY = 100;  // Der Sensor misst keine Anschlagstaerke
-// Mappingtabelle: Sensoreingang 0..11 -> MIDI-Note (60 = C4).
-// Sie gleicht die vertauschten Loetverbindungen aus, sodass die Tasten von links
-// nach rechts F4 bis E5 (65..76) spielen. Eine Oktave tiefer: ueberall 12 abziehen.
-const uint8_t NOTES[12] = {
-  65,  // Eingang  0 = Taste  1 von links -> F
-  68,  // Eingang  1 = Taste  4 von links -> Gis
-  67,  // Eingang  2 = Taste  3 von links -> G
-  73,  // Eingang  3 = Taste  9 von links -> Cis
-  74,  // Eingang  4 = Taste 10 von links -> D
-  70,  // Eingang  5 = Taste  6 von links -> B
-  69,  // Eingang  6 = Taste  5 von links -> A
-  71,  // Eingang  7 = Taste  7 von links -> H
-  72,  // Eingang  8 = Taste  8 von links -> C
-  66,  // Eingang  9 = Taste  2 von links -> Fis
-  76,  // Eingang 10 = Taste 12 von links -> E
-  75,  // Eingang 11 = Taste 11 von links -> Dis
+// Mappingtabelle: Sensoreingang 0..11 -> Taste 0..11, von links nach rechts gezaehlt.
+// Sie gleicht die vertauschten Loetverbindungen aus.
+const uint8_t KEYS[12] = {
+  0,   // Eingang  0 -> F
+  3,   // Eingang  1 -> Gis
+  2,   // Eingang  2 -> G
+  8,   // Eingang  3 -> Cis
+  9,   // Eingang  4 -> D
+  5,   // Eingang  5 -> B
+  4,   // Eingang  6 -> A
+  6,   // Eingang  7 -> H
+  7,   // Eingang  8 -> C
+  1,   // Eingang  9 -> Fis
+  11,  // Eingang 10 -> E
+  10,  // Eingang 11 -> Dis
 };
+const uint8_t LOWEST_NOTE = 65;  // Taste 0 spielt F4, jede weitere einen Halbton hoeher (60 = C4)
 // Kleiner = empfindlicher. TOUCH muss groesser als RELEASE sein.
 const uint8_t TOUCH_THRESHOLD = 12;
 const uint8_t RELEASE_THRESHOLD = 6;
 
+const uint32_t CHORD_MS = 500;            // so lange Taste 0 und 11 fuer die Oktavwahl halten
+const uint32_t SELECT_TIMEOUT_MS = 5000;  // danach endet die Oktavwahl ohne Aenderung
+const uint8_t DISPLAY_BRIGHTNESS = 60;    // Oktavanzeige, 1 (dunkel) bis 255 (hell)
+
 const uint8_t PIN_SDA = 4, PIN_SCL = 5;
+const uint8_t PIN_MUTE = 14;
+const uint8_t PIN_DISPLAY[5] = {16, 17, 18, 19, 20};  // Oktave -2, -1, 0, +1, +2
 const uint8_t SENSOR_ADDRESS = 0x5A;
 const uint16_t READ_ERROR = 0x0FFF;  // Bei I2C-Fehler liefert die Bibliothek lauter Einsen
 const IPAddress AP_ADDRESS(192, 168, 4, 1);  // feste Adresse im eigenen WLAN
@@ -134,17 +146,106 @@ void repeatNoteOffs() {
 
 // ---------- Touch-Tasten ----------
 
-void sendKey(uint8_t key, bool pressed) {
-  sendNote(MIDI_CHANNEL, NOTES[key], pressed ? VELOCITY : 0);
-  if (LOG) LOG.printf("Eingang %2d  Note %3d  %s\n", key, NOTES[key], pressed ? "an" : "aus");
+// Alle Tastenmasken sind nach Tastenposition geordnet: Bit 0 = ganz links.
+const uint16_t CHORD = 1 << 0 | 1 << 11;
+
+int8_t octave = 0;
+bool muted = false;
+bool selecting = false;       // Oktavwahl aktiv, Anzeige blinkt
+bool waitForRelease = false;  // nach der Oktavwahl erst wieder spielen, wenn alles losgelassen ist
+uint32_t selectStart = 0;
+uint32_t chordStart = 0;      // 0 = Taste 0 und 11 werden nicht gehalten
+uint8_t sounding[12];         // klingende Note je Taste, 0 = keine
+
+void stopKey(uint8_t key) {
+  if (!sounding[key]) return;
+  sendNote(MIDI_CHANNEL, sounding[key], 0);  // dieselbe Note wie beim Anschlag, auch nach Oktavwechsel
+  if (LOG) LOG.printf("Taste %2d  Note %3d  aus\n", key, sounding[key]);
+  sounding[key] = 0;
 }
 
-// Sendet nur die Tasten, die sich seit dem letzten Aufruf geaendert haben
+void startKey(uint8_t key) {
+  sounding[key] = LOWEST_NOTE + key + 12 * octave;
+  sendNote(MIDI_CHANNEL, sounding[key], VELOCITY);
+  if (LOG) LOG.printf("Taste %2d  Note %3d  an\n", key, sounding[key]);
+}
+
+void stopAllKeys() {
+  for (uint8_t key = 0; key < 12; key++) stopKey(key);
+}
+
+// Wertet die erste neu beruehrte Taste der Oktavwahl aus
+void selectOctave(uint16_t pressed) {
+  int8_t choice;
+  if (pressed & 1 << 1) choice = 1;
+  else if (pressed & 1 << 2) choice = 2;
+  else if (pressed & 1 << 10) choice = -1;
+  else if (pressed & 1 << 9) choice = -2;
+  else if (pressed & CHORD) choice = 0;
+  else return;  // Die uebrigen Tasten haben hier keine Funktion
+  octave = choice;
+  selecting = false;
+  waitForRelease = true;
+  if (LOG) LOG.printf("Oktave %+d\n", octave);
+}
+
 void updateKeys(uint16_t touched) {
-  uint16_t changed = touched ^ lastTouched;
-  for (uint8_t key = 0; key < 12; key++)
-    if (changed & (1 << key)) sendKey(key, touched & (1 << key));
+  uint16_t pressed = touched & ~lastTouched;
+  uint16_t released = lastTouched & ~touched;
   lastTouched = touched;
+
+  for (uint8_t key = 0; key < 12; key++)
+    if (released & 1 << key) stopKey(key);
+
+  if (selecting) {
+    selectOctave(pressed);
+    if (selecting && millis() - selectStart > SELECT_TIMEOUT_MS) {
+      selecting = false;
+      waitForRelease = true;
+    }
+    return;
+  }
+
+  if (waitForRelease) {
+    if (touched) return;
+    waitForRelease = false;
+  }
+
+  if (!muted)
+    for (uint8_t key = 0; key < 12; key++)
+      if (pressed & 1 << key) startKey(key);
+
+  // Nur Taste 0 und 11, keine weitere: nach CHORD_MS beginnt die Oktavwahl
+  if (touched != CHORD) chordStart = 0;
+  else if (!chordStart) chordStart = millis();
+  else if (millis() - chordStart >= CHORD_MS) {
+    chordStart = 0;
+    selecting = true;
+    selectStart = millis();
+    stopAllKeys();
+    if (LOG) LOG.println("Oktavwahl");
+  }
+}
+
+// Kippschalter entprellt einlesen. Das USB-Keyboard auf Kanal 2 bleibt unberuehrt.
+void pollMuteSwitch() {
+  static uint32_t lastSame = 0;
+  bool closed = digitalRead(PIN_MUTE) == LOW;
+  if (closed == muted) lastSame = millis();
+  else if (millis() - lastSame >= 20) {
+    muted = closed;
+    if (muted) stopAllKeys();
+    if (LOG) LOG.println(muted ? "Touch-Tasten stumm" : "Touch-Tasten aktiv");
+  }
+}
+
+// Eine von fuenf LEDs zeigt die Oktave. Waehrend der Oktavwahl blinken alle.
+void updateDisplay() {
+  uint8_t leds = selecting ? (millis() / 200 % 2 ? 0b11111 : 0) : 1 << (octave + 2);
+  static uint8_t last = 0;
+  if (leds == last) return;
+  for (uint8_t i = 0; i < 5; i++) analogWrite(PIN_DISPLAY[i], leds & 1 << i ? DISPLAY_BRIGHTNESS : 0);
+  last = leds;
 }
 
 void pollSensor() {
@@ -155,11 +256,14 @@ void pollSensor() {
     if (!sensorOk && LOG) LOG.println("MPR121 nicht gefunden - Verdrahtung pruefen");
     return;
   }
-  uint16_t touched = sensor.touched();
-  if (touched == READ_ERROR) {
-    touched = 0;  // Keine haengenden Toene, wenn der Sensor ausfaellt
+  uint16_t inputs = sensor.touched();
+  if (inputs == READ_ERROR) {
+    inputs = 0;  // Keine haengenden Toene, wenn der Sensor ausfaellt
     sensorOk = false;
   }
+  uint16_t touched = 0;
+  for (uint8_t i = 0; i < 12; i++)
+    if (inputs & 1 << i) touched |= 1 << KEYS[i];
   updateKeys(touched);
 }
 
@@ -283,6 +387,8 @@ void updateLed() {
 
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(PIN_MUTE, INPUT_PULLUP);
+  for (uint8_t pin : PIN_DISPLAY) pinMode(pin, OUTPUT);
   LOG.begin(115200);
 #ifdef USE_TINYUSB_HOST
   USBHost.begin(0);
@@ -297,7 +403,9 @@ void setup() {
 
 void loop() {
   pollWifi();
+  pollMuteSwitch();
   pollSensor();
+  updateDisplay();
 #ifdef USE_TINYUSB_HOST
   pollKeyboard();
 #endif
